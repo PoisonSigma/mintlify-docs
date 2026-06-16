@@ -1,0 +1,873 @@
+openapi: 3.0.3
+info:
+  title: 后台接口文档
+  description: |
+    技术栈：Python FastAPI。统一响应格式、JWT 鉴权、分页、实时通道规范见第 1 章，业务接口见第 2 章。
+    所有响应统一包裹为 {code, message, data}，code=0 表示成功，非 0 为业务错误码（见 components/responses 与错误码表）。
+  version: 1.0.0
+
+servers:
+  - url: https://{host}
+    variables:
+      host:
+        default: api.example.com
+
+tags:
+  - name: 鉴权
+  - name: 首页
+  - name: 列表与详情
+  - name: 消息通知
+  - name: 用户/我的
+  - name: 聊天
+  - name: 文件上传
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ===================== 2.1 鉴权模块 =====================
+  /api/auth/sms/send:
+    post:
+      tags: [鉴权]
+      summary: 2.1.1 发送验证码
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, scene]
+              properties:
+                phone: { type: string, example: "13800000000" }
+                scene:
+                  type: string
+                  enum: [login, register, reset_password]
+      responses:
+        '200':
+          description: 成功（60 秒内同手机号同场景重复请求返回 code=429）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmptyResponse' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/auth/login:
+    post:
+      tags: [鉴权]
+      summary: 2.1.2 账号密码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, password]
+              properties:
+                account: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/LoginResult' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/auth/login/code:
+    post:
+      tags: [鉴权]
+      summary: 2.1.3 验证码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string }
+                code: { type: string }
+      responses:
+        '200':
+          description: 登录成功（结构同 2.1.2）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/LoginResult' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/auth/register:
+    post:
+      tags: [鉴权]
+      summary: 2.1.4 注册
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code, password]
+              properties:
+                phone: { type: string }
+                code: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: 注册成功（需用户自行登录）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmptyResponse' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/auth/password/verify:
+    post:
+      tags: [鉴权]
+      summary: 2.1.5 重置密码-校验验证码
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string }
+                code: { type: string }
+      responses:
+        '200':
+          description: 校验成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          resetToken: { type: string }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/auth/password/reset:
+    post:
+      tags: [鉴权]
+      summary: 2.1.5 重置密码-重置
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code, newPassword]
+              properties:
+                phone: { type: string }
+                code: { type: string }
+                newPassword: { type: string, format: password }
+      responses:
+        '200':
+          description: 重置成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmptyResponse' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/auth/refresh:
+    post:
+      tags: [鉴权]
+      summary: 2.1.6 刷新 Token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '200':
+          description: 刷新成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          token: { type: string }
+                          refreshToken: { type: string }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/auth/logout:
+    post:
+      tags: [鉴权]
+      summary: 2.1.7 退出登录
+      responses:
+        '200':
+          description: 退出成功，服务端使当前 refreshToken 失效
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmptyResponse' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  # ===================== 2.2 首页模块 =====================
+  /api/home/banners:
+    get:
+      tags: [首页]
+      summary: 2.2.1 轮播图
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: '#/components/schemas/Banner' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/home/tools:
+    get:
+      tags: [首页]
+      summary: 2.2.2 工具宫格
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: '#/components/schemas/Tool' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/tool/{toolId}/config:
+    get:
+      tags: [首页]
+      summary: 2.2.3 子工具配置
+      parameters:
+        - { name: toolId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: data 结构按工具类型自定义
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          toolId: { type: string }
+                          title: { type: string }
+                          config: { type: object, additionalProperties: true }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/home/news:
+    get:
+      tags: [首页]
+      summary: 2.2.4 资讯/新闻列表
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/pageSize' }
+      responses:
+        '200':
+          description: 分页结构
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/Pagination'
+                          - properties:
+                              list:
+                                type: array
+                                items: { $ref: '#/components/schemas/NewsItem' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  # ===================== 2.3 列表与详情模块 =====================
+  /api/list:
+    get:
+      tags: [列表与详情]
+      summary: 2.3.1 通用列表
+      parameters:
+        - { name: type, in: query, schema: { type: string }, description: 列表类型/分类标识 }
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/pageSize' }
+        - { name: filter, in: query, schema: { type: string }, description: "筛选条件，JSON 字符串或 key:value,key2:value2" }
+        - { name: sort, in: query, schema: { type: string }, description: "排序字段，如 createdAt_desc" }
+      responses:
+        '200':
+          description: 分页结构
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/Pagination'
+                          - properties:
+                              list:
+                                type: array
+                                items: { $ref: '#/components/schemas/ListItem' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/detail/{id}:
+    get:
+      tags: [列表与详情]
+      summary: 2.3.2 详情
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/Detail' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/detail/{id}/action:
+    post:
+      tags: [列表与详情]
+      summary: 2.3.3 详情页操作
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [actionType]
+              properties:
+                actionType:
+                  type: string
+                  enum: [favorite, submit, contact]
+                params: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: data 按 actionType 自定义，最小返回 {success}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          success: { type: boolean }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/search/hot:
+    get:
+      tags: [列表与详情]
+      summary: 2.3.4 热门搜索
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { type: string }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/search:
+    get:
+      tags: [列表与详情]
+      summary: 2.3.4 搜索结果
+      parameters:
+        - { name: keyword, in: query, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/pageSize' }
+      responses:
+        '200':
+          description: 分页结构，list 项结构同 2.3.1
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/Pagination'
+                          - properties:
+                              list:
+                                type: array
+                                items: { $ref: '#/components/schemas/ListItem' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  # ===================== 2.4 消息通知模块 =====================
+  /api/message/notifications:
+    get:
+      tags: [消息通知]
+      summary: 2.4.1 通知列表
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/pageSize' }
+      responses:
+        '200':
+          description: 分页结构
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: '#/components/schemas/Pagination'
+                          - properties:
+                              list:
+                                type: array
+                                items: { $ref: '#/components/schemas/Notification' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/message/notifications/{id}/read:
+    post:
+      tags: [消息通知]
+      summary: 2.4.2 标记通知已读
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmptyResponse' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/message/conversations:
+    get:
+      tags: [消息通知]
+      summary: 2.4.3 会话列表
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: '#/components/schemas/Conversation' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  # ===================== 2.5 用户/我的模块 =====================
+  /api/user/info:
+    get:
+      tags: [用户/我的]
+      summary: 2.5.1 用户信息
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/UserInfo' }
+        default: { $ref: '#/components/responses/BizError' }
+    put:
+      tags: [用户/我的]
+      summary: 2.5.2 更新用户信息
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 均为可选，仅传需修改字段
+              properties:
+                nickname: { type: string }
+                avatarUrl: { type: string }
+                gender: { type: string, enum: [male, female, unknown] }
+                birthday: { type: string, format: date, example: "1990-01-01" }
+      responses:
+        '200':
+          description: 返回更新后的用户信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/UserInfo' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/user/notification-settings:
+    get:
+      tags: [用户/我的]
+      summary: 2.5.3 通知设置-查询
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/NotificationSettings' }
+        default: { $ref: '#/components/responses/BizError' }
+    put:
+      tags: [用户/我的]
+      summary: 2.5.3 通知设置-更新
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationSettings' }
+      responses:
+        '200':
+          description: 返回更新后数据
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/NotificationSettings' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  # ===================== 2.6 聊天模块 =====================
+  /api/chat/{conversationId}/messages:
+    get:
+      tags: [聊天]
+      summary: 2.6.1 历史消息
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+        - { name: beforeId, in: query, schema: { type: string }, description: 游标，传上一页最早一条消息 id，首次不传 }
+        - { name: pageSize, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: ChatMessage[]，按时间倒序
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: '#/components/schemas/ChatMessage' }
+                          hasMore: { type: boolean }
+        default: { $ref: '#/components/responses/BizError' }
+    post:
+      tags: [聊天]
+      summary: 2.6.3 发送消息
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [text, image] }
+                content: { type: string, description: type=text 时使用 }
+                imageUrl: { type: string, description: type=image 时使用，先调用文件上传接口获取 url }
+      responses:
+        '200':
+          description: 返回 ChatMessage
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data: { $ref: '#/components/schemas/ChatMessage' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  /api/chat/{conversationId}/read:
+    post:
+      tags: [聊天]
+      summary: 2.6.4 标记会话已读
+      parameters:
+        - { name: conversationId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 成功，并通过 WebSocket 向对方推送 event=read
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmptyResponse' }
+        default: { $ref: '#/components/responses/BizError' }
+
+  # ===================== 1.6 文件上传 =====================
+  /api/upload/image:
+    post:
+      tags: [文件上传]
+      summary: 1.6 文件上传（图片）
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 限制 ≤5MB，支持 jpg/png/webp
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          url: { type: string }
+        default: { $ref: '#/components/responses/BizError' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Authorization: Bearer <accessToken>。accessToken 有效期 2 小时，refreshToken 有效期 30 天。
+        accessToken 过期返回 code=401，使用 refreshToken 调用 POST /api/auth/refresh 换取新 token。
+
+  parameters:
+    page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+      description: 页码，从 1 开始
+    pageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, default: 10, maximum: 50 }
+      description: 每页条数，默认 10，最大 50
+
+  responses:
+    BizError:
+      description: |
+        业务错误（HTTP 200 包裹返回，按 code 区分）。全局错误码（1.4）：
+        400 参数错误 / 401 未登录或 Token 失效 / 403 无权限 / 404 资源不存在 /
+        409 状态冲突（如验证码错误、重复操作）/ 429 请求过于频繁 / 500 服务器内部错误
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiResponse' }
+          examples:
+            paramError: { value: { code: 400, message: 参数错误, data: null } }
+            unauthorized: { value: { code: 401, message: 未登录/Token 失效, data: null } }
+            forbidden: { value: { code: 403, message: 无权限, data: null } }
+            notFound: { value: { code: 404, message: 资源不存在, data: null } }
+            conflict: { value: { code: 409, message: 状态冲突, data: null } }
+            tooManyRequests: { value: { code: 429, message: 请求过于频繁, data: null } }
+            serverError: { value: { code: 500, message: 服务器内部错误, data: null } }
+
+  schemas:
+    ApiResponse:
+      type: object
+      description: 统一响应格式（1.1）
+      required: [code, message]
+      properties:
+        code: { type: integer, description: 0 成功，非 0 业务错误码, example: 0 }
+        message: { type: string, example: ok }
+        data: { description: 业务数据，失败时可为 null, nullable: true }
+
+    EmptyResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data: { nullable: true, example: null }
+
+    Pagination:
+      type: object
+      description: 分页响应结构（1.3）
+      properties:
+        list: { type: array, items: {} }
+        total: { type: integer }
+        hasMore: { type: boolean }
+
+    UserInfo:
+      type: object
+      properties:
+        id: { type: string }
+        nickname: { type: string }
+        avatarUrl: { type: string }
+        phone: { type: string }
+        account: { type: string }
+        gender: { type: string, enum: [male, female, unknown] }
+        birthday: { type: string, format: date, example: "1990-01-01" }
+
+    LoginResult:
+      type: object
+      properties:
+        token: { type: string }
+        refreshToken: { type: string }
+        userInfo:
+          type: object
+          properties:
+            id: { type: string }
+            nickname: { type: string }
+            avatarUrl: { type: string }
+            phone: { type: string }
+            account: { type: string }
+
+    Banner:
+      type: object
+      properties:
+        id: { type: string }
+        imageUrl: { type: string }
+        linkType: { type: string, enum: [none, web, tool, detail] }
+        linkValue: { type: string }
+        sort: { type: integer }
+
+    Tool:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        iconUrl: { type: string }
+        toolId: { type: string }
+        sort: { type: integer }
+        badge: { type: string, nullable: true, enum: [new, null] }
+
+    NewsItem:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        coverUrl: { type: string }
+        summary: { type: string }
+        publishTime: { type: string, example: "2026-06-10 12:00:00" }
+        linkType: { type: string, enum: [none, web, detail] }
+        linkValue: { type: string }
+
+    ListItem:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        coverUrl: { type: string }
+        tags: { type: array, items: { type: string } }
+        summary: { type: string }
+        extraInfo: { type: object, additionalProperties: true }
+
+    Detail:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        coverUrl: { type: string }
+        tags: { type: array, items: { type: string } }
+        content: { type: string, description: 富文本/图文HTML或结构化内容 }
+        publishTime: { type: string, example: "2026-06-10 12:00:00" }
+        extraInfo: { type: object, additionalProperties: true }
+        actions:
+          type: array
+          items:
+            type: object
+            properties:
+              actionType: { type: string, enum: [favorite, submit, contact] }
+              label: { type: string }
+              style: { type: string, enum: [primary, secondary] }
+
+    Notification:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        content: { type: string }
+        createdAt: { type: string, example: "2026-06-10 12:00:00" }
+        read: { type: boolean }
+        type: { type: string, enum: [system, activity, message] }
+
+    Conversation:
+      type: object
+      properties:
+        id: { type: string }
+        targetUserId: { type: string }
+        targetName: { type: string }
+        targetAvatar: { type: string }
+        lastMessage: { type: string }
+        lastMessageTime: { type: string, example: "2026-06-10 12:00:00" }
+        unreadCount: { type: integer }
+
+    NotificationSettings:
+      type: object
+      properties:
+        pushEnabled: { type: boolean }
+        messageNotifyEnabled: { type: boolean }
+        activityNotifyEnabled: { type: boolean }
+
+    ChatMessage:
+      type: object
+      properties:
+        id: { type: string }
+        conversationId: { type: string }
+        senderId: { type: string }
+        type: { type: string, enum: [text, image] }
+        content: { type: string }
+        imageUrl: { type: string, nullable: true }
+        sendTime: { type: string, example: "2026-06-10 12:00:00" }
+        status: { type: string, enum: [sending, success, failed] }
